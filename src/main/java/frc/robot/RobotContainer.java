@@ -16,7 +16,9 @@ import java.util.function.BooleanSupplier;
 
 import com.ctre.phoenix6.hardware.Pigeon2;
 
+import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj2.command.Command;
+import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
 import edu.wpi.first.wpilibj2.command.button.Trigger;
 
@@ -42,6 +44,15 @@ public class RobotContainer {
   public RobotContainer() {
     // Configure the trigger bindings
     configureBindings();
+
+    Commands.run(shooter::synchronizeEncoder, shooter)
+    .until(shooter::isEncoderReady)
+    .withTimeout(3.0)
+    .andThen(Commands.runOnce(() -> {
+      if (!shooter.isEncoderReady()) {
+        DriverStation.reportError("Shooter CANcoder failed to synchronize!", false);
+      }
+    })).schedule();
   }
 
   /**

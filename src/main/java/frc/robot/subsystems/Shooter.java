@@ -1,9 +1,12 @@
 package frc.robot.subsystems;
 
+import com.ctre.phoenix6.StatusCode;
+import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.controls.PositionDutyCycle;
 import com.ctre.phoenix6.controls.VelocityDutyCycle;
 import com.ctre.phoenix6.controls.VoltageOut;
+import com.ctre.phoenix6.hardware.CANcoder;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.signals.InvertedValue;
 import com.ctre.phoenix6.signals.NeutralModeValue;
@@ -24,6 +27,8 @@ public class Shooter extends SubsystemBase {
     public final Solenoid kRightChamberTankSolenoid = new Solenoid(0, PneumaticsModuleType.CTREPCM, 1);
     public final Solenoid kSealSolenoid = new Solenoid(0, PneumaticsModuleType.CTREPCM, 2);
 
+    private final CANcoder kRotationEncoder = new CANcoder(6);
+
     public boolean hasZeroedPosition = false;
     public double zeroPosition;
     public double targetElevation;
@@ -36,73 +41,101 @@ public class Shooter extends SubsystemBase {
     private final PositionDutyCycle closedLoop = new PositionDutyCycle(0.0d).withEnableFOC(false);
     private final VoltageOut openLoop = new VoltageOut(0.0d);
     
-    public Shooter() {
+    private double targetRotation;
+    private boolean encoderReady;
+            
+            public Shooter() {
+                
+                CANcoderConfiguration rotationConfig = new CANcoderConfiguration();
+                
+                //TODO: Add Configs
         
-        TalonFXConfiguration rotationMotorConfig = new TalonFXConfiguration();
+                TalonFXConfiguration rotationMotorConfig = new TalonFXConfiguration();
+                
+                rotationMotorConfig.MotorOutput.NeutralMode = NeutralModeValue.Brake;
+                rotationMotorConfig.MotorOutput.Inverted = InvertedValue.Clockwise_Positive;
         
-        rotationMotorConfig.CurrentLimits.SupplyCurrentLimit = 40;
-        rotationMotorConfig.CurrentLimits.SupplyCurrentLimitEnable = true;
+                rotationMotorConfig.Feedback.withRemoteCANcoder(kRotationEncoder);
         
-        // rotationMotorConfig.Slot0.kP = Constants.DriveConstants.PIDConstants.Drive.kDriveP;
-        // rotationMotorConfig.Slot0.kI = Constants.DriveConstants.PIDConstants.Drive.kDriveI;
-        // rotationMotorConfig.Slot0.kD = Constants.DriveConstants.PIDConstants.Drive.kDriveD;
+                rotationMotorConfig.Feedback.SensorToMechanismRatio = 1.0;
+                
+                TalonFXConfiguration elevationMotorConfig = new TalonFXConfiguration(); 
         
-        rotationMotorConfig.MotorOutput.NeutralMode = NeutralModeValue.Coast;
-        rotationMotorConfig.MotorOutput.Inverted = InvertedValue.Clockwise_Positive;
-        rotationMotorConfig.Feedback.SensorToMechanismRatio = Constants.ShooterConstants.kGearRatio;
+                elevationMotorConfig.CurrentLimits.SupplyCurrentLimit = 40;
+                elevationMotorConfig.CurrentLimits.SupplyCurrentLimitEnable = true;
         
-        TalonFXConfiguration elevationMotorConfig = new TalonFXConfiguration(); 
-
-        elevationMotorConfig.CurrentLimits.SupplyCurrentLimit = 40;
-        elevationMotorConfig.CurrentLimits.SupplyCurrentLimitEnable = true;
-
-        // elevationMotorConfig.Slot0.kP = Constants.DriveConstants.PIDConstants.Drive.kDriveP;
-        // elevationMotorConfig.Slot0.kI = Constants.DriveConstants.PIDConstants.Drive.kDriveI;
-        // elevationMotorConfig.Slot0.kD = Constants.DriveConstants.PIDConstants.Drive.kDriveD;
-
-        elevationMotorConfig.MotorOutput.NeutralMode = NeutralModeValue.Coast;
-        elevationMotorConfig.MotorOutput.Inverted = InvertedValue.Clockwise_Positive;
+                // elevationMotorConfig.Slot0.kP = Constants.DriveConstants.PIDConstants.Drive.kDriveP;
+                // elevationMotorConfig.Slot0.kI = Constants.DriveConstants.PIDConstants.Drive.kDriveI;
+                // elevationMotorConfig.Slot0.kD = Constants.DriveConstants.PIDConstants.Drive.kDriveD;
         
-        kRotationMotor.getConfigurator().apply(rotationMotorConfig);
-        kElevationMotor.getConfigurator().apply(elevationMotorConfig);
+                elevationMotorConfig.MotorOutput.NeutralMode = NeutralModeValue.Coast;
+                elevationMotorConfig.MotorOutput.Inverted = InvertedValue.Clockwise_Positive;
+                
+                kRotationMotor.getConfigurator().apply(rotationMotorConfig);
+                kElevationMotor.getConfigurator().apply(elevationMotorConfig);
+        
+            }
+        
+            /**
+             * Opens Solenoid
+             * @param solenoid
+             */
+            public void open(Solenoid solenoid) {
+                solenoid.set(true);
+            }
+        
+            /**
+             * Closes Solenoid
+             * @param solenoid
+             */
+            public void close(Solenoid solenoid) {
+                solenoid.set(false);
+            }
+        
+            /**
+             * Rotates barrel "angle" amount of degrees
+             * @param angle
+             */
+            public void rotateToNextBarrel(double angle) {
+                if (!encoderReady) return;
 
-    }
+                targetRotation += angle / 360.0;
 
-    /**
-     * Opens Solenoid
-     * @param solenoid
-     */
-    public void open(Solenoid solenoid) {
-        solenoid.set(true);
-    }
+                barrelIndex++;
 
-    /**
-     * Closes Solenoid
-     * @param solenoid
-     */
-    public void close(Solenoid solenoid) {
-        solenoid.set(false);
-    }
+                if (barrelIndex >= Constants.ShooterConstants.kBarrelCount) {
+                    barrelIndex = 0;
+                }
 
-    /**
-     * Rotates barrel "angle" amount of degrees
-     * @param angle
-     */
-    public void rotateToNextBarrel(double angle) {
-        if (!hasZeroedPosition) {
-            return;
-        }
-
-        kRotationMotor.setControl(closedLoop.withPosition(((globalRotation += angle) / 360.0d)));
-        barrelIndex ++;
-
-        if (barrelIndex >= Constants.ShooterConstants.kBarrelCount) {
-            barrelIndex = 0;
-        }
+                kRotationMotor.setControl(
+                    closedLoop.withPosition(targetRotation)
+                );
+            }
+        
+            public boolean synchronizeEncoder() {
+                double absolutePosition = kRotationEncoder.getAbsolutePosition().getValueAsDouble();
+        
+                if (!Double.isFinite(absolutePosition)) {
+                    return false;
+                }
+        
+                StatusCode status = kRotationEncoder.setPosition(absolutePosition);
+        
+                if (!status.isOK()) {
+                    return false;
+                }
+                targetRotation = kRotationEncoder.getPosition().getValueAsDouble();
+            
+            encoderReady = true;
+        return true;
     }
 
     public boolean isReadyToFire() {
-        return isRotated() && isElevated() && hasZeroedPosition;
+        return encoderReady && isRotated() && isElevated();
+    }
+
+    public boolean isEncoderReady() {
+        return encoderReady;
     }
 
     /**
@@ -146,9 +179,8 @@ public class Shooter extends SubsystemBase {
     // }
 
     public boolean isRotated() {
-        double currentRotation = kRotationMotor.getPosition().getValueAsDouble();
-
-        double targetRotation = (globalRotation / 360.0d);
+        double currentRotation =
+            kRotationMotor.getPosition().getValueAsDouble();
 
         return Math.abs(currentRotation - targetRotation) < 0.02;
     }
@@ -182,15 +214,27 @@ public class Shooter extends SubsystemBase {
 
     @Override
     public void periodic() {
-        SmartDashboard.putBoolean("Shooter Zeroed", hasZeroedPosition);
+    
         SmartDashboard.putNumber("Shooter Rotation (degrees)", 
             kRotationMotor.getPosition().getValueAsDouble() * 360.0d);
         SmartDashboard.putNumber("Shooter Elevation", 
             kElevationMotor.getPosition().getValueAsDouble() * 360.0d);
-        SmartDashboard.putNumber("Shooter Global Rotation", globalRotation);
+        SmartDashboard.putBoolean("Shooter Encoder Ready", encoderReady);
         SmartDashboard.putNumber("Shooter Barrel Index", barrelIndex);
         
-        zeroBarrel();
+        SmartDashboard.putNumber(
+            "CANcoder Absolute Position",
+            kRotationEncoder.getAbsolutePosition().getValueAsDouble() * 360.0
+        );
+        SmartDashboard.putNumber(
+            "CANcoder Relative Position",
+            kRotationEncoder.getPosition().getValueAsDouble() * 360.0
+        );
+        SmartDashboard.putBoolean(
+            "Shooter Encoder Ready",
+            encoderReady
+        );
+        
     }
 }
 

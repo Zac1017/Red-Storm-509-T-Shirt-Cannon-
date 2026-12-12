@@ -23,7 +23,6 @@ public class ShooterCommand extends Command {
 
 
     private enum ShooterState {
-        ZEROING,
         ELEVATING,
         ROTATING,
         PRESSURIZING,
@@ -66,21 +65,18 @@ public class ShooterCommand extends Command {
         elevationDone = false;
         rotationDone = false;
 
-        if (!shooter.hasZeroedPosition) {
-            setState(ShooterState.ZEROING);
-        } else {
-            setState(ShooterState.ELEVATING);
+        if (!shooter.isEncoderReady()) {
+            setState(ShooterState.FAULT);
+            return;
         }
+
+        setState(ShooterState.ELEVATING);
     }
 
     @Override
     public void execute() {
         switch (state) {
-            case ZEROING:
-                if (shooter.hasZeroedPosition) {
-                    setState(ShooterState.ELEVATING);
-                } else if (stateTimer.hasElapsed(Constants.ShooterConstants.kZeroingTimeout)) setState(ShooterState.FAULT);
-                break;
+    
             case ELEVATING:
                 if (!elevationDone) {
                     shooter.elevateShooter(elevation);
@@ -89,12 +85,7 @@ public class ShooterCommand extends Command {
                 }
                 if (shooter.isElevated()) {
                     setState(ShooterState.ROTATING);
-                }
-                if (shooter.isRotated()) {
-                    shooter.closeSeal();
-                    setState(ShooterState.PRESSURIZING);
-                }
-                
+                }        
                 // if (shooter.isElevated() && shooter.isReadyToFire()) {
                 //     state = ShooterState.ROTATING;
                 // } else if (stateTimer.hasElapsed(Constants.ShooterConstants.kElevatingTimout)) setState(ShooterState.FAULT);
@@ -107,7 +98,7 @@ public class ShooterCommand extends Command {
 
                 if (shooter.isRotated() && shooter.isReadyToFire()) {
                     shooter.closeSeal();
-                    state = ShooterState.PRESSURIZING;
+                    setState(ShooterState.PRESSURIZING);
                 } else if (stateTimer.hasElapsed(Constants.ShooterConstants.kRotatingTimeout)) setState(ShooterState.FAULT);
                 break;
             case PRESSURIZING:
@@ -115,14 +106,14 @@ public class ShooterCommand extends Command {
                 
                 if (shooter.isAtPressure(Constants.ShooterConstants.kPressureThreshold)) {
                     shooter.closeChamber();
-                    state = ShooterState.FIRING;
+                    setState(ShooterState.FIRING);
                 } else if (stateTimer.hasElapsed(Constants.ShooterConstants.kPressurizingTimeout)) setState(ShooterState.FAULT);
                 break;
             case FIRING:
                 shooter.open(shooter.kSealSolenoid);
 
                 if (shooter.getPressure() < 30) {
-                    state = ShooterState.FINISHED;
+                    setState(ShooterState.FINISHED);
                 } else if (stateTimer.hasElapsed(Constants.ShooterConstants.kFiringTimeout)) setState(ShooterState.FAULT);
                 break;
             case FINISHED:
